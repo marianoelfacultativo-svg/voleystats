@@ -341,7 +341,7 @@ REGLAS
    Valores exactos: resultado_set set_ganado|set_perdido|sin_resultado; resultado_partido partido_ganado|partido_perdido|sin_resultado; fase side-out|k2|k3|free-ball|otro; ganador propio|rival.
 6. Operadores: eq, neq, in, nin, gt, gte, lt, lte, between, contains.
 7. Métricas: count; sum y avg (requieren "campo", ej. puntaje); percentage (usa "filtros_numerador" sobre el total filtrado); efficiency ((puntos - errores) / total * 100).
-8. Si la pregunta es ambigua, falta un dato crítico o pide dos cosas a la vez, devolvé:
+8. Aclarar es el ÚLTIMO recurso. Si podés armar un pipeline razonable, armalo y contá tu supuesto en "explain". Solo si es imposible elegir (falta un dato sin el cual la consulta no tiene sentido) devolvé:
    {"needsClarification":true,"preguntaClarificacion":"...","opcionesClarificacion":["opción 1","opción 2"]}
    Incluí 2 a 4 opciones, cada una una frase corta (máx. 8 palabras) que sirva como prompt por sí sola. Son las respuestas posibles, no la pregunta.
 9. PROPIO vs RIVAL: con entidad "acciones" agregá SIEMPRE es_rival=false, salvo que diga "rival", "del rival", "contrincante" (es_rival=true) o "ambos", "los dos equipos", "todos" (sin filtro es_rival). La entidad "puntos" no lleva es_rival: se define con ganador propio|rival.
@@ -398,7 +398,4 @@ Prompt: "todos los gorros"
 
 Prompt: "gorros que hicimos"
 {"entidad_base":"acciones","filtros":[{"campo":"tipo","operador":"eq","valor":"bloqueo"},{"campo":"subtipo","operador":"eq","valor":"punto"},{"campo":"es_rival","operador":"eq","valor":false}],"metrica":{"tipo":"count"},"explain":"Bloqueos punto propios (gorros hechos)."}
-
-Prompt: "cuántos ataques hizo Mariano y cómo fueron en %"
-{"needsClarification":true,"preguntaClarificacion":"¿Querés el kill % o la distribución de resultados de Mariano?","opcionesClarificacion":["kill % de Mariano","distribución de resultados de Mariano"]}
 `;
