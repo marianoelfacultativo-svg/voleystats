@@ -1,11 +1,13 @@
 // ============================================================
-// LLM TRANSLATOR — llamada a Groq + validación de ConsultaPipeline
+// LLM TRANSLATOR — traducción prompt → ConsultaPipeline
 // ============================================================
-// v2.1: backoff exponencial en 429 (rate limit).
-// v2.2 (Bloque 3b): agrega `traducirPromptConCorreccion` — una sola
-//   llamada extra pasándole al LLM el error exacto de validación.
-// v2.3 (v53, Carril A): modelo llama-3.3-70b-versatile, reasoning_effort
-//   solo para gpt-oss, max_completion_tokens 1500, sin reintentos en errores fatales.
+// v2.1: backoff en 429 (rate limit).
+// v2.2 (Bloque 3b): `traducirPromptConCorreccion` — una sola llamada
+//   extra pasándole al LLM el error exacto de validación.
+// v3.0 (v53, Carril B): multi-proveedor. Las llamadas HTTP viven en
+//   ./providers (Groq primero, Gemini de respaldo). Este archivo
+//   conserva las mismas funciones públicas, y ahora devuelve también
+//   `uso` (proveedor, modelo y tokens) para la observabilidad.
 // ============================================================
 
 import {
@@ -13,22 +15,15 @@ import {
   SYSTEM_PROMPT_PIPELINE,
   type ConsultaPipeline,
 } from "./pipelineSchema";
-
-const GROQ_URL =
-  process.env.GROQ_URL ||
-  (process.env.OPENAI_API_KEY && !process.env.GROQ_API_KEY
-    ? "https://api.openai.com/v1/chat/completions"
-    : "https://api.groq.com/openai/v1/chat/completions");
-
-const GROQ_MODEL =
-  process.env.GROQ_MODEL ||
-  (process.env.OPENAI_API_KEY && !process.env.GROQ_API_KEY
-    ? "gpt-4o-mini"
-    : "openai/gpt-oss-120b");
+import {
+  llamarConFallback,
+  sumarUso,
+  type UsoLLM,
+} from "./providers";
 
 const MAX_INTENTOS = 3;
-
 const RETRY_DEFAULT_MS = 3000;
+const MAX_ESPERA_MS = 20_000;
 
 export interface MensajeHistorial {
   role: "user" | "assistant";
@@ -36,92 +31,19 @@ export interface MensajeHistorial {
 }
 
 export type ResultadoTraduccion =
-  | { ok: true; pipeline: ConsultaPipeline; intentos: number }
-  | { ok: false; error: string; intentos: number; raw?: string };
-
-async function llamarGroq(
-  messages: Array<{ role: string; content: string }>,
-  jsonMode: boolean
-): Promise<{
-  ok: boolean;
-  content?: string;
-  error?: string;
-  retryAfterMs?: number;
-  fatal?: boolean;
-}> {
-  const apiKey = process.env.GROQ_API_KEY || process.env.OPENAI_API_KEY;
-  if (!apiKey) {
-    return {
-      ok: false,
-      error:
-        "Falta GROQ_API_KEY (o OPENAI_API_KEY) en el entorno (.env.local). Configurala para habilitar las consultas LLM.",
-    };
-  }
-
-  const body: Record<string, unknown> = {
-    model: GROQ_MODEL,
-    messages,
-    temperature: 0,
-    max_completion_tokens: 1500,
-    top_p: 1,
-  };
-
-  // reasoning_effort es específico de gpt-oss: con llama da error 400.
-  if (GROQ_MODEL.includes("gpt-oss")) {
-    body.reasoning_effort = process.env.GROQ_REASONING_EFFORT || "medium";
-    body.max_completion_tokens = 4096;
-  }
-
-  if (jsonMode) {
-    body.response_format = { type: "json_object" };
-  }
-
-  let res: Response;
-  try {
-    res = await fetch(GROQ_URL, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(body),
-    });
-  } catch (e) {
-    return {
-      ok: false,
-      error: `Error de red al llamar a Groq: ${
-        e instanceof Error ? e.message : "desconocido"
-      }`,
-    };
-  }
-
-  if (!res.ok) {
-    const texto = await res.text().catch(() => "");
-
-    let retryAfterMs = RETRY_DEFAULT_MS;
-    if (res.status === 429) {
-      const m = texto.match(/try again in (\d+(?:\.\d+)?)s/);
-      if (m) {
-        retryAfterMs = Math.ceil(parseFloat(m[1]) * 1000) + 800;
-      }
+  | {
+      ok: true;
+      pipeline: ConsultaPipeline;
+      intentos: number;
+      uso?: UsoLLM;
     }
-
-    return {
-      ok: false,
-      error: `Groq respondió ${res.status}: ${texto.slice(0, 300)}`,
-      retryAfterMs: res.status === 429 ? retryAfterMs : undefined,
-      fatal: res.status === 413 || res.status === 400 || res.status === 401,
+  | {
+      ok: false;
+      error: string;
+      intentos: number;
+      raw?: string;
+      uso?: UsoLLM;
     };
-  }
-
-  const data = await res.json().catch(() => null);
-  const content = data?.choices?.[0]?.message?.content;
-  if (typeof content !== "string") {
-    return { ok: false, error: "Groq devolvió una respuesta vacía." };
-  }
-
-  return { ok: true, content };
-}
 
 function parsearYValidar(
   raw: string
@@ -165,6 +87,7 @@ export async function traducirPromptConHistorial(
   let ultimoError = "";
   let ultimoRaw: string | undefined;
   let fueRateLimit = false;
+  let uso: UsoLLM | undefined;
 
   for (let intento = 1; intento <= MAX_INTENTOS; intento++) {
     const messages: Array<{ role: string; content: string }> = [
@@ -183,47 +106,48 @@ export async function traducirPromptConHistorial(
       });
     }
 
-    const llamada = await llamarGroq(messages, true);
+    const llamada = await llamarConFallback(messages);
 
-    if (!llamada.ok && llamada.retryAfterMs !== undefined) {
-      fueRateLimit = true;
-      ultimoError = llamada.error ?? "Rate limit de Groq.";
-      if (intento < MAX_INTENTOS) {
-        await esperar(llamada.retryAfterMs);
+    if (!llamada.ok) {
+      ultimoError = llamada.error;
+      // Todos los proveedores con rate limit: esperar y reintentar.
+      if (llamada.todosRateLimit && intento < MAX_INTENTOS) {
+        fueRateLimit = true;
+        await esperar(
+          Math.min(llamada.retryAfterMs ?? RETRY_DEFAULT_MS, MAX_ESPERA_MS)
+        );
+        continue;
       }
-      continue;
-    }
-
-    if (!llamada.ok && llamada.fatal) {
+      // Cualquier otro fallo: ya se probaron todos los proveedores.
       return {
         ok: false,
-        error: `Error no recuperable (no se reintenta): ${
-          llamada.error ?? "desconocido"
-        }`,
+        error: llamada.todosRateLimit
+          ? `Rate limit en todos los proveedores. Esperá un minuto y volvé a intentar. Detalle: ${llamada.error}`
+          : `Falló la llamada a los proveedores LLM: ${llamada.error}`,
         intentos: intento,
+        raw: ultimoRaw,
+        uso,
       };
     }
 
-    if (!llamada.ok || !llamada.content) {
-      ultimoError = llamada.error ?? "Groq devolvió vacío.";
-      continue;
-    }
-
     fueRateLimit = false;
+    uso = sumarUso(uso, llamada.uso);
     ultimoRaw = llamada.content;
+
     const validado = parsearYValidar(llamada.content);
     if (validado.ok) {
       return {
         ok: true,
         pipeline: validado.pipeline,
         intentos: intento,
+        uso,
       };
     }
     ultimoError = validado.error;
   }
 
   const mensajeFinal = fueRateLimit
-    ? `Rate limit de Groq alcanzado (plan free). ` +
+    ? `Rate limit alcanzado en todos los proveedores. ` +
       `Esperá 60 segundos y volvé a intentar. ` +
       `Detalle: ${ultimoError}`
     : `No se pudo traducir el prompt después de ${MAX_INTENTOS} intentos. ` +
@@ -234,13 +158,14 @@ export async function traducirPromptConHistorial(
     error: mensajeFinal,
     intentos: MAX_INTENTOS,
     raw: ultimoRaw,
+    uso,
   };
 }
 
 // ------------------------------------------------------------
 // v2.2 (Bloque 3b) — RETRY CON ERROR ESPECÍFICO
 // ------------------------------------------------------------
-// Una SOLA llamada extra a Groq. Le pasamos:
+// Una SOLA llamada extra. Le pasamos:
 //   - el prompt original,
 //   - el pipeline que devolvió antes (assistant),
 //   - el error exacto que dio la validación (user).
@@ -273,21 +198,24 @@ export async function traducirPromptConCorreccion(
     },
   ];
 
-  const llamada = await llamarGroq(messages, true);
+  const llamada = await llamarConFallback(messages);
 
-  if (!llamada.ok || !llamada.content) {
+  if (!llamada.ok) {
     return {
       ok: false,
-      error:
-        llamada.error ??
-        "Groq devolvió vacío en el retry de corrección.",
+      error: llamada.error,
       intentos: 1,
     };
   }
 
   const validado = parsearYValidar(llamada.content);
   if (validado.ok) {
-    return { ok: true, pipeline: validado.pipeline, intentos: 1 };
+    return {
+      ok: true,
+      pipeline: validado.pipeline,
+      intentos: 1,
+      uso: llamada.uso,
+    };
   }
 
   return {
@@ -295,5 +223,6 @@ export async function traducirPromptConCorreccion(
     error: `El retry de corrección devolvió JSON inválido: ${validado.error}`,
     intentos: 1,
     raw: llamada.content,
+    uso: llamada.uso,
   };
 }

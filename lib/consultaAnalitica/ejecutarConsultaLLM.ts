@@ -24,11 +24,13 @@ import {
 } from "./llmTranslator";
 import { llmToPipeline } from "./llmToPipeline";
 import { ejecutarPipeline } from "./pipelineEngine";
+import { sumarUso, type UsoLLM } from "./providers";
 
 export interface ContextoEjecutorLLM {
   acciones: AccionVisual[];
   puntos?: PuntoConAcciones[];
   jugadores?: JugadorParaResolver[];
+  usoRef?: { uso?: UsoLLM };
   partidos?: Array<{
     id: string;
     nombre: string;
@@ -263,6 +265,9 @@ export async function ejecutarConsultaLLM(
   }
 
   const traduccion1 = await traducirPrompt(promptLimpio);
+  if (contexto.usoRef) {
+    contexto.usoRef.uso = sumarUso(contexto.usoRef.uso, traduccion1.uso);
+  }
   if (!traduccion1.ok) {
     return {
       tipo: "error",
@@ -302,12 +307,16 @@ export async function ejecutarConsultaLLM(
     errorValidacion1
   );
 
+  if (contexto.usoRef) {
+    contexto.usoRef.uso = sumarUso(contexto.usoRef.uso, traduccion2.uso);
+  }
+
   if (!traduccion2.ok) {
     return {
       tipo: "error",
       mensaje:
         "No pude interpretar tu consulta. Probá reformularla o hacela más específica.",
-      errorTecnico: `Intento 1 (validación): ${errorValidacion1} | Retry (Groq): ${traduccion2.error}`,
+      errorTecnico: `Intento 1 (validación): ${errorValidacion1} | Retry: ${traduccion2.error}`,
       promptOriginal: promptLimpio,
       intentos: traduccion1.intentos + traduccion2.intentos,
       pipelineIntentos: [pipeline1],

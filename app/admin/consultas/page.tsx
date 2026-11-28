@@ -28,6 +28,10 @@ type Consulta = {
   respuesta: ResultadoConsultaLLM | null;
   error_tecnico: string | null;
   intentos: number | null;
+  provider: string | null;
+  modelo: string | null;
+  tokens_input: number | null;
+  tokens_output: number | null;
   fecha_creacion: string;
   fecha_completado: string | null;
   feedback_texto: string | null;
@@ -313,6 +317,11 @@ export default function ConsultasAdminPage() {
                             {segs}s
                           </span>
                         )}
+                        {f.provider && (
+                          <span className="text-[10px] text-sky-300/80 font-mono">
+                            {f.provider}
+                          </span>
+                        )}
                         {f.intentos !== null && f.intentos > 0 && (
                           <span className="text-[10px] text-slate-500">
                             {f.intentos} intento
@@ -354,6 +363,12 @@ export default function ConsultasAdminPage() {
 
                   {expandida && (
                     <div className="border-t border-slate-700 p-4 space-y-3 bg-slate-900/40">
+                      {f.provider && (
+                        <p className="text-[11px] text-slate-400 font-mono">
+                          {f.provider} · {f.modelo ?? "?"} · {f.tokens_input ?? "?"} tokens
+                          de entrada / {f.tokens_output ?? "?"} de salida
+                        </p>
+                      )}
                       {/* Feedback destacado primero */}
                       {tieneFeedback && (
                         <div className="rounded-lg border border-fuchsia-500/40 bg-fuchsia-500/[0.06] p-3 space-y-1">

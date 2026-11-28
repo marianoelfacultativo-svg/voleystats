@@ -29,11 +29,34 @@ import type {
 } from "@/app/equipo/adaptadorUnificadoV2";
 import type { JugadorParaResolver } from "@/lib/consultaAnalitica/resolverJugador";
 import { ejecutarConsultaLLM } from "@/lib/consultaAnalitica/ejecutarConsultaLLM";
+import type { UsoLLM } from "@/lib/consultaAnalitica/providers";
 
 export const runtime = "nodejs";
 // Hobby: 60s sin Fluid Compute, 300s con Fluid Compute.
 // Si el deploy falla con 300, bajalo a 60.
 export const maxDuration = 300;
+
+// Guarda proveedor, modelo y tokens de la consulta (observabilidad).
+async function guardarUso(
+  sb: ReturnType<typeof createClient>,
+  consultaId: string,
+  uso: UsoLLM | undefined
+) {
+  if (!uso) return;
+  try {
+    await sb
+      .from("consultas")
+      .update({
+        provider: uso.provider,
+        modelo: uso.modelo,
+        tokens_input: uso.tokensInput,
+        tokens_output: uso.tokensOutput,
+      })
+      .eq("id", consultaId);
+  } catch (e) {
+    console.error("[consultar] No se pudo guardar el uso del LLM:", e);
+  }
+}
 
 interface Body {
   prompt?: string;
@@ -125,6 +148,8 @@ async function procesarConsultaEnBackground(
   equipoId: string,
   partidoId: string | null
 ) {
+  const usoRef: { uso?: UsoLLM } = {};
+
   // Cliente server-side fresco (el `after` corre en otro contexto
   // que el `supabase` browser).
   const sb = createClient(
@@ -238,11 +263,14 @@ async function procesarConsultaEnBackground(
 
     // ── Ejecutar LLM ────────────────────────────────────────
     const resultado = await ejecutarConsultaLLM(prompt, {
+      usoRef,
       acciones,
       puntos,
       jugadores,
       partidos,
     });
+
+    await guardarUso(sb, consultaId, usoRef.uso);
 
     // ── Persistir según resultado ───────────────────────────
     if (resultado.tipo === "ok") {
@@ -298,6 +326,7 @@ async function procesarConsultaEnBackground(
     }
   } catch (e) {
     console.error("[consultar] Error en background:", e);
+    await guardarUso(sb, consultaId, usoRef.uso);
     await sb
       .from("consultas")
       .update({
