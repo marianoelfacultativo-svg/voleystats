@@ -20,7 +20,7 @@
 
 import { NextResponse } from "next/server";
 import { waitUntil } from "@vercel/functions";
-import { createClient } from "@supabase/supabase-js";
+import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { supabase } from "@/lib/supabase";
 import { cargarAccionesUnificadas } from "@/app/equipo/adaptadorUnificadoV2";
 import type {
@@ -38,7 +38,7 @@ export const maxDuration = 300;
 
 // Guarda proveedor, modelo y tokens de la consulta (observabilidad).
 async function guardarUso(
-  sb: ReturnType<typeof createClient>,
+  sb: SupabaseClient<any>,
   consultaId: string,
   uso: UsoLLM | undefined
 ) {
