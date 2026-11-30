@@ -195,6 +195,8 @@ function enriquecerAcciones(
 
 function calcularGanadorPunto(accs: AccionVisual[]): "propio" | "rival" | "desconocido" {
   const vis = accs.filter((a) => !a.oculta).sort((x, y) => x.orden - y.orden);
+  const guardado = accs.find((a) => a.ganador_punto_db)?.ganador_punto_db;
+  if (guardado === "propio" || guardado === "rival") return guardado;
   if (vis.length === 0) return "desconocido";
   const ult = vis[vis.length - 1];
   const info = infoDeSubtipoPipeline(ult.tipo, ult.subtipo, ult.es_error);

@@ -130,6 +130,8 @@ function calcularGanador(
   const visibles = acciones
     .filter((a) => !a.oculta)
     .sort((x, y) => x.orden - y.orden);
+  const guardado = acciones.find((a) => a.ganador_punto_db)?.ganador_punto_db;
+  if (guardado === "propio" || guardado === "rival") return guardado;
   if (visibles.length === 0) return null;
 
   const ultima = visibles[visibles.length - 1];

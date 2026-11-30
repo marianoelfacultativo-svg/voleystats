@@ -83,6 +83,8 @@ export interface AccionVisual {
   acciones_en_rally: number | null;
   calidad_recepcion_previa: string | null;
   calidad_armado_previa: number | null;
+  // v53.1: ganador guardado en puntos_v2 (ya con flip de perspectiva)
+  ganador_punto_db?: "propio" | "rival" | null;
 }
 
 export interface PuntoConAcciones {
@@ -202,6 +204,20 @@ export async function cargarAccionesUnificadas(
     });
   }
 
+  // v53.1: ganador guardado de cada punto, desde la perspectiva ya flipeada.
+  const ganadorGuardado = new Map<string, "propio" | "rival" | null>();
+  for (const p of puntosData ?? []) {
+    let g = (p.ganador as Lado | null) ?? null;
+    if (hayQueFlipear) {
+      if (g === "propio") g = "rival";
+      else if (g === "rival") g = "propio";
+    }
+    ganadorGuardado.set(
+      `${p.set_numero}-${p.punto_numero}`,
+      g === "propio" || g === "rival" ? g : null
+    );
+  }
+
   const calidadArmadoPrevioPorAccion = new Map<string, number | null>();
   {
     let ultimoArmado: number | null = null;
@@ -269,6 +285,8 @@ export async function cargarAccionesUnificadas(
     calidad_armado_previo:
       a.calidad_armado_previa ?? calidadArmadoPrevioPorAccion.get(a.id) ?? null,
     cambioEnPunto: puntosConCambio.has(`${a.set_numero}-${a.punto_numero}`),
+    ganador_punto_db:
+      ganadorGuardado.get(`${a.set_numero}-${a.punto_numero}`) ?? null,
     // v50.2
     desenlace: a.desenlace ?? null,
     valoracion: a.valoracion ?? null,
