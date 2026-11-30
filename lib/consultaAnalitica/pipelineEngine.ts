@@ -6,6 +6,7 @@ import type { AccionVisual, PuntoConAcciones } from "../../app/equipo/adaptadorU
 import type { ConsultaPipeline, Filtro, FiltroExpr, FiltroInput, InfoSubtipo } from "./pipelineSchema";
 import { infoDeSubtipoPipeline, normalizarFiltros } from "./pipelineSchema";
 import { calcularFasesPorPunto } from "../contextoRally";
+import { calcularContextoPuntos } from "./contextoPuntos";
 import type { JugadorParaResolver } from "./resolverJugador";
 import { resolverJugador } from "./resolverJugador";
 import type {
@@ -86,7 +87,8 @@ function esBloqueoFiltradaNoUltimo(a: AccionVisual): boolean {
 function enriquecerAcciones(
   acciones: AccionVisual[],
   fasesPorPunto: Map<string, string>,
-  partidosConResultado?: PartidoConResultado[]
+  partidosConResultado?: PartidoConResultado[],
+  ctxPuntos?: Map<string, Record<string, unknown>>
 ): FilaAccionEnriquecida[] {
   const pMap = new Map<string, AccionVisual[]>();
   for (const a of acciones) {
@@ -185,6 +187,8 @@ function enriquecerAcciones(
       ganador_punto: pInfo?.ganador_punto ?? "desconocido",
       calidad_recepcion: pInfo?.calidad_recepcion ?? null,
       valoracion_recepcion: pInfo?.valoracion_recepcion ?? null,
+      // Contexto del partido al comenzar el punto (marcador, rachas...)
+      ...(ctxPuntos?.get(clave) ?? {}),
     };
   });
 }
@@ -219,7 +223,8 @@ function construirPuntos(
   acciones: AccionVisual[],
   puntosExistentes: PuntoConAcciones[] | undefined,
   fasesPorPunto: Map<string, string>,
-  partidosConResultado: PartidoConResultado[] | undefined
+  partidosConResultado: PartidoConResultado[] | undefined,
+  ctxPuntos?: Map<string, Record<string, unknown>>
 ): FilaPuntoEnriquecido[] {
   const pMap = new Map<string, AccionVisual[]>();
   for (const a of acciones) {
@@ -274,9 +279,11 @@ function construirPuntos(
       resultado_set: resultadoSet,
       resultado_partido: resultadoPartido,
       cruces: calcularCruces(accs),
-      diferencia_marcador: 0,
+      diferencia_marcador: Number(ctxPuntos?.get(clave)?.diferencia_marcador ?? 0),
       es_primer_toque: accs.length <= 1,
       acciones: accs,
+      // Contexto del partido al comenzar el punto (marcador, rachas...)
+      ...(ctxPuntos?.get(clave) ?? {}),
     });
   }
   return res;
@@ -448,15 +455,17 @@ export function ejecutarPipeline(
 
   const acciones = contexto.acciones ?? [];
   const fasesPorPunto = calcularFasesPorPunto(acciones);
+  const ctxPuntos = calcularContextoPuntos(contexto.puntos);
   const universo: Array<Record<string, unknown>> =
     consulta.entidad_base === "puntos"
       ? construirPuntos(
           acciones,
           contexto.puntos,
           fasesPorPunto,
-          contexto.partidos
+          contexto.partidos,
+          ctxPuntos
         )
-      : enriquecerAcciones(acciones, fasesPorPunto, contexto.partidos);
+      : enriquecerAcciones(acciones, fasesPorPunto, contexto.partidos, ctxPuntos);
 
   const filtradas = universo.filter((fila) => filtroExpr ? evaluarExpr(fila, filtroExpr) : true);
   const mapaJugadores = new Map<string, string>();

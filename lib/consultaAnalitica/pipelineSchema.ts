@@ -107,12 +107,22 @@ export const CAMPOS_ACCION = [
   "toca_bloqueo", "hubo_defensa", "hubo_cobertura",
   "error_tipo", "use_rival",
   "acciones_en_rally", "calidad_recepcion_previa", "calidad_armado_previa",
+  "marcador_propio", "marcador_rival", "diferencia_marcador",
+  "puntos_para_cerrar_propio", "puntos_para_cerrar_rival", "objetivo_set",
+  "punto_cierra_set", "sets_propios", "sets_rivales", "racha_ganados",
+  "racha_perdidos", "rotacion_propia", "rotacion_rival", "inicio_punto",
+  "toques_propios", "toques_rivales",
 ] as const;
 
 export const CAMPOS_PUNTO = [
   "set_numero", "punto_numero", "partido_id", "fase", "ganador",
   "es_tie_break", "resultado_set", "resultado_partido", "cruces",
   "diferencia_marcador", "es_primer_toque",
+  "marcador_propio", "marcador_rival", "puntos_para_cerrar_propio",
+  "puntos_para_cerrar_rival", "objetivo_set", "punto_cierra_set",
+  "sets_propios", "sets_rivales", "racha_ganados", "racha_perdidos",
+  "rotacion_propia", "rotacion_rival", "inicio_punto",
+  "toques_propios", "toques_rivales",
 ] as const;
 
 // ------------------------------------------------------------
@@ -371,7 +381,12 @@ REGLAS
    - "todos los gorros" / "gorros del partido" / "gorros en total": OR de ambos, SIN es_rival (ver ejemplo). Es una consulta COMPLETA: NO pidas aclaración. "gorros de nuestro equipo": el mismo OR con es_rival=false en cada rama.
    - SOLO si el texto es "gorros" a secas (sin "todos", "recibidos", "recibimos", "hechos", "hicimos", "nos gorrearon", "del partido", "en total") → needsClarification con preguntaClarificacion "¿Querés gorros recibidos, hechos, o todos?" y opciones ["gorros que recibimos","gorros que hicimos","todos los gorros"]. Cada opción es una consulta completa: si el prompt ya es una de ellas, respondé con el pipeline, nunca con otra aclaración. NUNCA devuelvas un número para "gorros" a secas.
 
+21. CONTEXTO DEL PARTIDO (sirve para puntos y para acciones; siempre desde MI equipo y al COMENZAR el punto): diferencia_marcador es propio menos rival ("perdiendo" < 0, "ganando" > 0, "empatados" = 0). puntos_para_cerrar_propio y puntos_para_cerrar_rival son los puntos que faltan para cerrar el set ("set point" → puntos_para_cerrar_propio <= 1). racha_ganados y racha_perdidos son los puntos seguidos antes de este punto (se reinician en cada set). sets_propios y sets_rivales son los sets ya ganados antes de este set.
+
 EJEMPLOS
+Prompt: "kill % cuando vamos perdiendo"
+{"entidad_base":"acciones","filtros":[{"campo":"tipo","operador":"eq","valor":"ataque"},{"campo":"diferencia_marcador","operador":"lt","valor":0},{"campo":"es_rival","operador":"eq","valor":false}],"metrica":{"tipo":"percentage","filtros_numerador":[{"campo":"desenlace","operador":"eq","valor":"punto"}]},"explain":"Kill % de ataques propios en puntos que empezaron con el marcador en contra."}
+
 Prompt: "kill % del punta 1"
 {"entidad_base":"acciones","filtros":[{"campo":"tipo","operador":"eq","valor":"ataque"},{"campo":"rol_jugador","operador":"eq","valor":"P1"},{"campo":"es_rival","operador":"eq","valor":false}],"metrica":{"tipo":"percentage","filtros_numerador":[{"campo":"desenlace","operador":"eq","valor":"punto"}]},"explain":"Kill % del punta 1: ataques del P1 con desenlace punto sobre el total."}
 
