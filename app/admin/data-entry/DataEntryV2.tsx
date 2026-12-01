@@ -849,9 +849,40 @@ export default function DataEntryV2({
     }
   };
 
-  const handleBorrarLocal = () => {
+  // v53.3: reinicio total del partido (Supabase + este navegador).
+  const handleReiniciarPartido = async () => {
+    const texto = window.prompt(
+      "REINICIAR PARTIDO\n\nBorra de Supabase TODAS las acciones y puntos de este partido y limpia este navegador. NO se puede deshacer.\n\nEscribí REINICIAR para confirmar:"
+    );
+    if ((texto ?? "").trim().toUpperCase() !== "REINICIAR") return;
+
+    for (const tabla of ["acciones_v2", "puntos_v2"] as const) {
+      const { error } = await supabase
+        .from(tabla)
+        .delete()
+        .eq("partido_id", partidoId);
+      if (error) {
+        alert(`No se pudo borrar ${tabla}: ${error.message}`);
+        return;
+      }
+      const { count } = await supabase
+        .from(tabla)
+        .select("partido_id", { count: "exact", head: true })
+        .eq("partido_id", partidoId);
+      if ((count ?? 0) > 0) {
+        alert(
+          `${tabla} todavía tiene ${count} filas (puede ser un permiso de Supabase). No se reinició.`
+        );
+        return;
+      }
+    }
+    handleBorrarLocal(true);
+  };
+
+  const handleBorrarLocal = (sinConfirmar?: unknown) => {
     const enFullscreen = !!document.fullscreenElement;
     if (
+      sinConfirmar !== true &&
       !enFullscreen &&
       !confirm(
         "¿Borrar los datos guardados en ESTE navegador para este partido?\n\nNO toca Supabase. Si ya guardaste en Supabase, al recargar se recupera desde ahí."
@@ -1533,6 +1564,18 @@ export default function DataEntryV2({
               </CanchaV2>
             </div>
           </div>
+
+          {!modoEnfoque && (
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={handleReiniciarPartido}
+                className="text-[11px] font-bold text-red-600 border border-red-200 rounded-lg px-2 py-1 hover:bg-red-50"
+              >
+                Reiniciar partido
+              </button>
+            </div>
+          )}
 
           {!modoEnfoque && (
             <BotonesAccionV2
